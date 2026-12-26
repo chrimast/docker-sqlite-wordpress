@@ -4,10 +4,11 @@
 
 WordPress with SQLite, ready to use out of the box.
 
-> **Published release:** [`2026.11.26-r1`](https://github.com/soulteary/docker-sqlite-wordpress/releases/tag/2026.11.26-r1)
-> is available from Docker Hub and GHCR as matching five-platform indexes at
-> `sha256:622f0892a27f9fbe3f458de229e6fd2b4dcc45e6528d409377d7978e796b4991`. Per-platform SBOM/provenance and
-> both registry signatures passed the [release verification](https://github.com/soulteary/docker-sqlite-wordpress/actions/runs/45671769104).
+> **Published release:** [`2026.12.26-r2`](https://github.com/soulteary/docker-sqlite-wordpress/releases/tag/2026.12.26-r2)
+> is available from Docker Hub and GHCR with the same five-platform index.
+> Both registries passed [signature, SBOM and provenance verification](https://github.com/soulteary/docker-sqlite-wordpress/actions/runs/51842237880).
+> Pin the index digest for reproducible deployments.
+> `sha256:783668c3c6586e00cd310599d912b6dfc8cfb0cec6b88d3ff13beaf48020d87e`
 
 - Based on [official image](https://hub.docker.com/_/wordpress), Easier and more sustainable solution.
 - DockerHub Page: https://hub.docker.com/r/soulteary/sqlite-wordpress
@@ -15,30 +16,48 @@ WordPress with SQLite, ready to use out of the box.
 - Uses the upstream PHP MySQL parser on all supported architectures.
 
 <!-- release-availability: published -->
-> **Available now:** `soulteary/sqlite-wordpress:2026.11.26-r1` bundles WordPress 7.1.5,
-> PHP 8.5.13/Apache and SQLite Database Integration 3.1.3. The repository Compose
-> file and pull examples use this verified immutable release. Back up the full
-> document root and SQLite database with WAL/SHM sidecars before upgrading.
-> Existing full-docroot volumes need a separate WordPress core update through
-> the normal updater. See [the changelog](CHANGELOG.md) for release history.
+> **Available now:** `soulteary/sqlite-wordpress:2026.12.26-r2` fixes the first
+> migration of `.ht.sqlite.php` databases. It bundles WordPress 7.1.5 and
+> PHP 8.5.13/Apache with SQLite Database Integration 3.2.1 on 64-bit PHP
+> and 3.1.3 on 32-bit ARM. Back up the full site and active SQLite directory,
+> including `db-path.php` and WAL/SHM files, before recreating the container.
+> See [the changelog](CHANGELOG.md) for upgrade and rollback details.
+
+> **Upgrading a legacy site?** If you have `.ht.sqlite.php`, read the
+> [legacy database warning](#legacy-database-check) before starting this image.
 
 ## MySQL Parser
 
-The image bundles WordPress `7.1.5` on PHP 8.5/Apache and
-[`sqlite-database-integration`](https://github.com/WordPress/sqlite-database-integration)
-`v3.1.3`. Upstream removed the optional Rust extension `wp_mysql_parser` in
-3.1.2; all five supported platforms now use the PHP parser.
+The image bundles WordPress `7.1.5` on PHP 8.5/Apache and uses the PHP parser
+on all five platforms. The native Rust extension was removed upstream in 3.1.2.
+
+| Linux platform | SQLite Database Integration |
+| --- | --- |
+| amd64, arm64 | [`v3.2.1`](https://github.com/WordPress/sqlite-database-integration/releases/tag/v3.2.1) |
+| arm/v5, arm/v6, arm/v7 | [`v3.1.3`](https://github.com/WordPress/sqlite-database-integration/releases/tag/v3.1.3) |
+
+[Version 3.2 requires 64-bit PHP](https://github.com/WordPress/sqlite-database-integration/releases/tag/v3.2.0).
+The 32-bit ARM images keep the previous driver so existing sites can open
+their databases. Use a 64-bit image for the new regular expression functions
+and the 3.2.1 fixes. Check the version inside your container with
+`docker exec <container> printenv SQLITE_DATABASE_INTEGRATION_VERSION`.
 
 ## SQLite Diagnostics Page
 
 The image bundles a read-only diagnostics must-use plugin, `sqlite-diagnostics.php`, dropped into `wp-content/mu-plugins/`. It adds a **Tools → SQLite Diagnostics** page (visible to administrators with the `manage_options` capability) that gathers the SQLite runtime state into one place: whether the native `wp_mysql_parser` extension is loaded and which parse path is active, the SQLite version and source id, PHP/architecture and `pdo_sqlite` details, the SQLite drop-in version and database file path/size, and the bundled `sqlite-database-integration` plugin version. It also detects the native lexer and parser independently, reads key PRAGMA values (journal mode, synchronous, page/cache sizes, foreign keys, etc.) from the live site connection, and breaks down on-disk storage into the main file plus its WAL and SHM sidecars and their combined total. The page performs no writes and probes the SQLite version through an in-memory database, so the live site database is never modified.
 
-Cross-check the same values from the CLI inside the container:
+Check the installed driver and SQLite library with Compose. The expected
+result is `wp_mysql_parser=absent` on every supported platform.
 
 ```bash
-docker exec -it <container> php -m | grep wp_mysql_parser
-docker exec -it <container> php -r 'echo (new PDO("sqlite::memory:"))->query("SELECT sqlite_version()")->fetchColumn(), PHP_EOL;'
-docker exec -it <container> php -r 'echo (new PDO("sqlite::memory:"))->query("SELECT sqlite_source_id()")->fetchColumn(), PHP_EOL;'
+docker compose exec wordpress php -r '
+require "/var/www/html/wp-content/mu-plugins/sqlite-database-integration/wp-includes/database/version.php";
+printf("PHP=%d-bit driver=%s wp_mysql_parser=%s\n", PHP_INT_SIZE * 8, SQLITE_DRIVER_VERSION,
+    extension_loaded("wp_mysql_parser") ? "loaded" : "absent");
+$pdo = new PDO("sqlite::memory:");
+echo $pdo->query("SELECT sqlite_version()")->fetchColumn(), PHP_EOL;
+echo $pdo->query("SELECT sqlite_source_id()")->fetchColumn(), PHP_EOL;
+'
 ```
 
 ## SELECT id Key Case Fix
@@ -68,11 +87,11 @@ reproducible deployments:
 # Docker Hub: use latest
 docker pull soulteary/sqlite-wordpress
 # Docker Hub: use an immutable release
-docker pull soulteary/sqlite-wordpress:2026.11.26-r1
+docker pull soulteary/sqlite-wordpress:2026.12.26-r2
 # GHCR: use latest
 docker pull ghcr.io/soulteary/sqlite-wordpress:latest
 # GHCR: use an immutable release
-docker pull ghcr.io/soulteary/sqlite-wordpress:2026.11.26-r1
+docker pull ghcr.io/soulteary/sqlite-wordpress:2026.12.26-r2
 ```
 
 Launch the published image on port `8080`:
@@ -80,7 +99,7 @@ Launch the published image on port `8080`:
 ```bash
 docker run --rm -it -p 127.0.0.1:8080:80 \
   -v "$(pwd)/wordpress:/var/www/html" \
-  soulteary/sqlite-wordpress:2026.11.26-r1
+  soulteary/sqlite-wordpress:2026.12.26-r2
 ```
 
 You can also use Docker Compose to start WordPress:
@@ -89,7 +108,7 @@ You can also use Docker Compose to start WordPress:
 services:
 
   wordpress:
-    image: soulteary/sqlite-wordpress:2026.11.26-r1
+    image: soulteary/sqlite-wordpress:2026.12.26-r2
     restart: always
     ports:
       # Safe local default. Change this only when intentionally publishing the
@@ -288,7 +307,7 @@ fit for local development and many small or read-heavy sites, but MySQL or
 MariaDB may be more appropriate for workloads with sustained concurrent writes.
 Before production use, test the expected traffic, themes, plugins, scheduled
 jobs, and backup/restore procedure. See the upstream
-[`sqlite-database-integration` production and migration guidance](https://github.com/WordPress/sqlite-database-integration/blob/v3.1.3/packages/plugin-sqlite-database-integration/readme.txt)
+[`sqlite-database-integration` production and migration guidance](https://github.com/WordPress/sqlite-database-integration/blob/v3.2.1/packages/plugin-sqlite-database-integration/readme.txt)
 for the underlying compatibility boundary.
 
 ## Emergency Site URL Recovery Tool
@@ -367,7 +386,7 @@ chmod 600 secrets/site-url-update-token
 services:
 
   wordpress:
-    image: soulteary/sqlite-wordpress:2026.11.26-r1
+    image: soulteary/sqlite-wordpress:2026.12.26-r2
     ports:
       - 127.0.0.1:8080:80
     environment:
@@ -397,7 +416,7 @@ export WORDPRESS_SITE_URL_UPDATE_PASSWORD="$(openssl rand -base64 24)"
 services:
 
   wordpress:
-    image: soulteary/sqlite-wordpress:2026.11.26-r1
+    image: soulteary/sqlite-wordpress:2026.12.26-r2
     ports:
       - 127.0.0.1:8080:80
     environment:
@@ -425,7 +444,7 @@ docker run --rm -it \
   --volume "$(pwd)/secrets/site-url-update-token:/run/secrets/site-url-update-token:ro" \
   --env WORDPRESS_SITE_URL_UPDATE_TOOL_ENABLED=true \
   --env WORDPRESS_SITE_URL_UPDATE_TOKEN_FILE=/run/secrets/site-url-update-token \
-  soulteary/sqlite-wordpress:2026.11.26-r1
+  soulteary/sqlite-wordpress:2026.12.26-r2
 ```
 
 For PASSWORD, export a fresh value and pass only the variable name so the shell
@@ -439,7 +458,7 @@ docker run --rm -it \
   --volume "$(pwd)/wordpress:/var/www/html" \
   --env WORDPRESS_SITE_URL_UPDATE_TOOL_ENABLED=true \
   --env WORDPRESS_SITE_URL_UPDATE_PASSWORD \
-  soulteary/sqlite-wordpress:2026.11.26-r1
+  soulteary/sqlite-wordpress:2026.12.26-r2
 ```
 
 After the update, stop this temporary container and start the normal deployment
@@ -564,14 +583,35 @@ refuses Multisite installations.
 
 ## Volume and Upgrade Notes
 
-Back up `wp-content/database/` before upgrading an existing site to a new
-WordPress / SQLite Database Integration image. The v3 integration
+Stop the site and back up the full document root and database volume before
+changing images. The v3 integration
 requires a non-empty `DB_NAME` in custom `wp-config.php` files and uses WAL
 journaling by default, so the database's `-wal` and `-shm` sidecar files must
 remain on the same persistent volume as the main SQLite file.
 
-SQLite Integration 3.1 migrates default `.ht.sqlite` and `.ht.sqlite.php`
-databases into a randomized directory under `wp-content/database/`, recorded
+### Legacy database check
+
+Before upgrading, stop the site and back up the complete document root and
+database volume. Inspect `wp-content/database/` offline.
+If the site uses default storage and the only legacy database is
+`.ht.sqlite.php` with no valid `db-path.php` pointing to an existing database,
+keep the last working installation intact. Both `2026.11.26-r1` and
+`2026.12.26-r1` can create an empty `.ht.sqlite` that takes priority over
+`.ht.sqlite.php` during migration. WordPress may then show the installation
+screen even though the original data remains.
+
+Starting with `2026.12.26-r2`, the image leaves database creation to the
+driver. It can migrate either legacy filename when only one is present.
+It does not pick a different database when a valid path record exists,
+or merge previously diverged databases.
+
+If the installation screen unexpectedly appears, stop the container.
+**Do not rerun the installer or delete any files.** Preserve both databases, the path record and all sidecars. Check
+where `db-path.php` points and verify the expected site data on an isolated
+copy. Roll back with the last working image and its matching backup.
+
+SQLite Integration 3.1 and later migrate a single default legacy database
+into a randomized directory under `wp-content/database/`, recorded
 in `wp-content/database/db-path.php`. Persist and back up the entire database
 directory, including the path record and WAL/SHM sidecars. Backup tools should
 read `DB_PATH` after WordPress loads instead of assuming a fixed filename.
@@ -599,7 +639,7 @@ local archive. The standard `Core_Upgrader` still performs the update and its
 normal checks; `wp-content` is never included in the archive.
 
 Stable versions that differ only by trailing
-zero components are treated as equivalent. For the pending 7.1.5 image, an offer for `7.1.5` resolves to
+zero components are treated as equivalent. For the 7.1.5 image, an offer for `7.1.5` resolves to
 `/usr/src/wordpress-upgrades/wordpress-7.1.5-no-content.zip`. Pre-release and
 non-numeric version offers are never redirected to a local package.
 
@@ -621,6 +661,13 @@ upgrade, keeping backups and maintenance timing under deployment control.
 
 ### Safe Backup and Restore
 
+The commands below cover only `wp-content/database/` inside the document
+root mount. Check **Tools → SQLite Diagnostics → Database file** on the
+working site before stopping it. If `DB_PATH` points elsewhere or the
+database has its own mount, back up and restore that volume separately,
+including the active database and its `-wal` and `-shm` files. Keep a matching
+copy of `wp-config.php` and the full site.
+
 Do not copy only the main SQLite file while WordPress is running. Stop the
 container first so the database and its WAL sidecars form one consistent
 snapshot. Run the archive helper as container root: the entrypoint makes the
@@ -640,7 +687,7 @@ docker run --rm --user 0:0 \
   --mount type=bind,source="$(pwd)/wordpress",target=/source,readonly \
   --mount type=bind,source="$(pwd)/backups",target=/backup \
   --env "BACKUP_NAME=${backup_name}" \
-  soulteary/sqlite-wordpress:2026.11.26-r1 \
+  soulteary/sqlite-wordpress:2026.12.26-r2 \
   -Eeuo pipefail -c '
     [[ -n "${BACKUP_NAME}" && "${BACKUP_NAME}" != */* ]]
     archive="/backup/${BACKUP_NAME}"
@@ -675,7 +722,7 @@ docker run --rm --user 0:0 \
   --mount "type=volume,source=${wordpress_volume},target=/source,readonly" \
   --mount type=bind,source="$(pwd)/backups",target=/backup \
   --env "BACKUP_NAME=${backup_name}" \
-  soulteary/sqlite-wordpress:2026.11.26-r1 \
+  soulteary/sqlite-wordpress:2026.12.26-r2 \
   -Eeuo pipefail -c '
     [[ -n "${BACKUP_NAME}" && "${BACKUP_NAME}" != */* ]]
     archive="/backup/${BACKUP_NAME}"
@@ -708,7 +755,7 @@ docker run --rm --user 0:0 \
   --mount type=bind,source="$(pwd)/wordpress",target=/source \
   --mount type=bind,source="$(pwd)/backups",target=/backup,readonly \
   --env "BACKUP_NAME=${backup_name}" \
-  soulteary/sqlite-wordpress:2026.11.26-r1 \
+  soulteary/sqlite-wordpress:2026.12.26-r2 \
   -Eeuo pipefail -c '
     [[ -n "${BACKUP_NAME}" && "${BACKUP_NAME}" != */* ]]
     archive="/backup/${BACKUP_NAME}"
@@ -746,7 +793,7 @@ docker run --rm --user 0:0 \
   --mount "type=volume,source=${wordpress_volume},target=/source" \
   --mount type=bind,source="$(pwd)/backups",target=/backup,readonly \
   --env "BACKUP_NAME=${backup_name}" \
-  soulteary/sqlite-wordpress:2026.11.26-r1 \
+  soulteary/sqlite-wordpress:2026.12.26-r2 \
   -Eeuo pipefail -c '
     [[ -n "${BACKUP_NAME}" && "${BACKUP_NAME}" != */* ]]
     archive="/backup/${BACKUP_NAME}"

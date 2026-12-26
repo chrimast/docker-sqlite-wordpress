@@ -2,6 +2,72 @@
 
 ## [Unreleased]
 
+## [2026.12.26-r2] - 2026-12-26
+
+### Fixed
+
+- Stop creating an empty `.ht.sqlite` in the image and on startup. During
+  first migration this file could take precedence over a site's existing
+  `.ht.sqlite.php` and make WordPress show the installer.
+- Exercise both legacy filenames through the actual entrypoint twice.
+  Install an isolated WordPress site for runtime and recovery checks and
+  require explicit completion markers. An installation redirect can otherwise
+  end a PHP test early with a successful exit code.
+- Check the driver pins for both PHP widths, run image tests when any smoke
+  fixture changes, and clarify diagnostics, external database backups and
+  Compose recovery examples.
+
+### Upgrade
+
+- Stop the site and back up the full document root, the active database
+  directory, `db-path.php` and WAL/SHM files, including any external mounts.
+- If an earlier upgrade already opened an empty database, preserve all files.
+  Do not run the installer. Check the path record and site content on a copy.
+  This update prevents the initial conflict and does not merge databases or
+  override an existing valid path. Roll back only with a known working image
+  and its matching backup.
+- WordPress 7.1.5, PHP 8.5.13 and the SQLite integration versions are unchanged
+  from r1 (3.2.1 on amd64/arm64, 3.1.3 on ARMv5/v6/v7).
+
+### Release status
+
+- Docker Hub and GHCR publish the same five-platform index at
+  `sha256:783668c3c6586e00cd310599d912b6dfc8cfb0cec6b88d3ff13beaf48020d87e`.
+- [Release verification](https://github.com/soulteary/docker-sqlite-wordpress/actions/runs/51842237880) checked the SPDX SBOM and SLSA provenance for each platform and verified both signatures.
+- [Alias promotion](https://github.com/soulteary/docker-sqlite-wordpress/actions/runs/51842741932) updated `2026.12.26` and `latest` in both registries.
+- Image source [`d4febde74549`](https://github.com/soulteary/docker-sqlite-wordpress/commit/d4febde7454936b87e14a57271c3221c3958df23).
+
+## [2026.12.26-r1] - 2026-12-26
+
+### Changed
+
+- Update amd64 and arm64 from SQLite Database Integration 3.1.3 to
+  [3.2.1](https://github.com/WordPress/sqlite-database-integration/releases/tag/v3.2.1).
+  This adds MySQL regular expression functions, improves binary dump imports,
+  and fixes literal `[` in `LIKE BINARY` and multi-table deletes with outer joins.
+  WordPress setup now skips SQLite storage initialization on `setup-config.php`.
+- Keep ARMv5, ARMv6 and ARMv7 on 3.1.3 because
+  [3.2 requires 64-bit PHP](https://github.com/WordPress/sqlite-database-integration/releases/tag/v3.2.0).
+  These images do not include the 3.2 features or fixes.
+- Refresh the official WordPress 7.1.5 / PHP 8.5.13 Apache image digest.
+  Verify the driver version, metadata and SQL behavior in platform smoke tests.
+
+### Upgrade
+
+- Back up the complete document root and SQLite directory, including
+  `db-path.php`, WAL and SHM files, before recreating the container.
+- The entrypoint refreshes the SQLite integration in existing volumes.
+  This release does not change the bundled WordPress core version.
+- For rollback, restore the matching backup and previous exact image.
+
+### Release status
+
+- Docker Hub and GHCR publish the same five-platform index at
+  `sha256:18fbb505736ac73e83022d3aa3fa8b813f4de277cba2cc917d763ccd4aaccb40`.
+- [Release verification](https://github.com/soulteary/docker-sqlite-wordpress/actions/runs/51839103782) checked each platform's SPDX SBOM and SLSA provenance and verified both signatures.
+- [Alias promotion](https://github.com/soulteary/docker-sqlite-wordpress/actions/runs/51839576219) updated `2026.12.26` and `latest` in both registries.
+- Image source [`ae83b8fb3ba7`](https://github.com/soulteary/docker-sqlite-wordpress/commit/ae83b8fb3ba762204c97b2483493b7720671b62c).
+
 ## [2026.11.26-r1] - 2026-11-26
 
 ### Changed

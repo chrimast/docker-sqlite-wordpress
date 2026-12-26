@@ -3,7 +3,6 @@ LABEL org.opencontainers.image.authors="soulteary@gmail.com"
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV WORDPRESS_PREPARE_DIR=/usr/src/wordpress
-ENV SQLITE_DATABASE_INTEGRATION_VERSION=${SQLITE_DATABASE_INTEGRATION_VERSION}
 
 # details: https://soulteary.com/2024/04/21/wordpress-sqlite-docker-image-packaging-details.html
 COPY --from=ext-builder /plugin ${WORDPRESS_PREPARE_DIR}/wp-content/mu-plugins/sqlite-database-integration
@@ -70,10 +69,8 @@ RUN mv "${WORDPRESS_PREPARE_DIR}/wp-content/mu-plugins/sqlite-database-integrati
              "${WORDPRESS_PREPARE_DIR}/wp-content/themes" \
              "${WORDPRESS_PREPARE_DIR}/wp-content/uploads" \
              "${WORDPRESS_PREPARE_DIR}/wp-content/upgrade" && \
-    touch "${WORDPRESS_PREPARE_DIR}/wp-content/database/.ht.sqlite" && \
     chown -R www-data:www-data "${WORDPRESS_PREPARE_DIR}/wp-content" && \
     find "${WORDPRESS_PREPARE_DIR}/wp-content" -type d -exec chmod 755 {} + && \
-    chmod 640 "${WORDPRESS_PREPARE_DIR}/wp-content/database/.ht.sqlite" && \
     core_package="/usr/src/wordpress-upgrades/wordpress-${WORDPRESS_VERSION}-no-content.zip" && \
     core_package_sha256="$(cat "${core_package}.sha256")" && \
     test "$(printf '%s' "${core_package_sha256}" | wc -c)" -eq 64 && \
@@ -96,6 +93,7 @@ RUN mv "${WORDPRESS_PREPARE_DIR}/wp-content/mu-plugins/sqlite-database-integrati
 # placeholder must have been replaced so it never falls back to the wrong
 # `plugins/` path (see #478).
 RUN test -f "${WORDPRESS_PREPARE_DIR}/wp-content/mu-plugins/sqlite-database-integration/wp-includes/sqlite/db.php" && \
+    php -r 'require "/usr/src/wordpress/wp-content/mu-plugins/sqlite-database-integration/wp-includes/database/version.php"; if (SQLITE_DRIVER_VERSION !== getenv("SQLITE_DATABASE_INTEGRATION_VERSION") || (PHP_INT_SIZE < 8 && version_compare(SQLITE_DRIVER_VERSION, "3.2.0", ">="))) { throw new RuntimeException("Incompatible SQLite driver " . SQLITE_DRIVER_VERSION); }' && \
     test -f "${WORDPRESS_PREPARE_DIR}/wp-content/mu-plugins/sqlite-database-integration/wp-includes/database/load.php" && \
     test -f "${WORDPRESS_PREPARE_DIR}/wp-content/mu-plugins/sqlite-database-integration/integrations/query-monitor/boot.php" && \
     test -f "${WORDPRESS_PREPARE_DIR}/wp-content/mu-plugins/sqlite-local-core-update.php" && \

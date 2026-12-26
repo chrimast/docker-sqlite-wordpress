@@ -21,6 +21,49 @@ if [[ "${actual_debian_arch}" != "${expected_debian_arch}" ]]; then
 	exit 1
 fi
 
+# Make sure the manifest's platform selects the matching driver and metadata.
+version_arg=SQLITE_DATABASE_INTEGRATION_VERSION
+if [[ "${platform}" == linux/arm/* ]]; then
+	version_arg=SQLITE_DATABASE_INTEGRATION_32BIT_VERSION
+fi
+expected_driver="$(awk -F= -v key="ARG ${version_arg}" '$1 == key {print $2}' "${repo_root}/Dockerfile")"
+commit_arg="${version_arg%_VERSION}_COMMIT"
+expected_commit="$(awk -F= -v key="ARG ${commit_arg}" '$1 == key {print $2}' "${repo_root}/Dockerfile")"
+[[ "${expected_commit}" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid ${commit_arg}" >&2; exit 1; }
+driver_label="$(docker image inspect --format '{{ index .Config.Labels "io.soulteary.sqlite-integration.version" }}' "${image}")"
+if [[ -z "${expected_driver}" || "${driver_label}" != "${expected_driver}" ]]; then
+	echo "expected SQLite Integration ${expected_driver}, got ${driver_label} for ${platform}" >&2
+	exit 1
+fi
+
+docker run --rm -i --platform "${platform}" --entrypoint php \
+	--env "EXPECTED_COMMIT=${expected_commit}" --env "EXPECTED_DRIVER=${expected_driver}" "${image}" <<'PHP'
+<?php
+require '/usr/src/wordpress/wp-content/mu-plugins/sqlite-database-integration/wp-includes/database/load.php';
+if (getenv('EXPECTED_COMMIT') !== getenv('SQLITE_DATABASE_INTEGRATION_COMMIT')
+    || SQLITE_DRIVER_VERSION !== getenv('EXPECTED_DRIVER') || SQLITE_DRIVER_VERSION !== getenv('SQLITE_DATABASE_INTEGRATION_VERSION')) {
+    throw new RuntimeException('Packaged SQLite driver and image metadata differ');
+}
+$db = new WP_MySQL_On_SQLite('mysql-on-sqlite:path=:memory:;dbname=wp');
+$db->exec('CREATE TABLE sample (id INT PRIMARY KEY, value VARCHAR(20))');
+$db->exec("INSERT INTO sample VALUES (1, 'original')");
+$db->exec("UPDATE sample SET value = 'updated' WHERE id = 1");
+if ($db->query('SELECT value FROM sample WHERE id = 1')->fetchColumn() !== 'updated') {
+    throw new RuntimeException('SQLite update failed');
+}
+$db->exec('DELETE FROM sample WHERE id = 1');
+if ((int) $db->query('SELECT COUNT(*) FROM sample')->fetchColumn() !== 0) {
+    throw new RuntimeException('SQLite delete failed');
+}
+if (PHP_INT_SIZE === 8) {
+    if ((int) $db->query("SELECT 'a[b]' LIKE BINARY 'a[b]'")->fetchColumn() !== 1
+        || $db->query("SELECT REGEXP_SUBSTR('abc123', '[0-9]+')")->fetchColumn() !== '123') {
+        throw new RuntimeException('SQLite 3.2 pattern matching failed');
+    }
+}
+printf("Verified SQLite Database Integration %s on %d-bit PHP\n", SQLITE_DRIVER_VERSION, PHP_INT_SIZE * 8);
+PHP
+
 # Verify the packaged runtime rather than relying only on the build guard.
 docker run --rm --platform "${platform}" --entrypoint php "${image}" -r '
   if (PHP_MAJOR_VERSION !== 8 || PHP_MINOR_VERSION !== 5 || version_compare(PHP_VERSION, "8.5.12", "<")) {
@@ -104,7 +147,7 @@ docker run --rm --platform "${platform}" --entrypoint bash "${image}" -ceu '
 package_copy="$(mktemp)"
 container_id="$(docker create --platform "${platform}" "${image}")"
 cleanup() {
-	docker rm -f "${container_id}" >/dev/null 2>&1 || true
+	docker rm -fv "${container_id}" >/dev/null 2>&1 || true
 	rm -f "${package_copy}" "${package_copy}.files"
 }
 trap cleanup EXIT
@@ -151,44 +194,62 @@ docker run --rm --platform "${platform}" \
   }
 '
 
-# PHP variables below are intentionally protected from shell expansion.
-# shellcheck disable=SC2016
-docker run --rm --platform "${platform}" "${image}" php -r '
-  require "/var/www/html/wp-load.php";
-  if (wp_max_upload_size() !== 32 * 1024 * 1024) {
-    throw new RuntimeException("Default WordPress upload limit must be 32 MiB");
-  }
-  if (!defined("DB_PATH") || !is_file(DB_PATH)) {
-    throw new RuntimeException("Runtime DB_PATH is missing or invalid.");
-  }
-  $environment = sqlite_diagnostics_environment();
-  if ($environment["Database file"] !== DB_PATH) {
-    throw new RuntimeException("Diagnostics did not report runtime DB_PATH.");
-  }
-  $driver = $GLOBALS["wpdb"]->get_driver();
-  foreach (["beginTransaction", "commit", "rollBack", "inTransaction"] as $method) {
-    if (!method_exists($driver, $method)) {
-      fwrite(STDERR, "SQLite driver transaction method unavailable: {$method}\n");
-      exit(1);
+# Test the actual entrypoint, including the initial copy and the next startup.
+# Do not mount an existing site. Each legacy filename gets a fresh container.
+for legacy in .ht.sqlite .ht.sqlite.php; do
+	docker run --rm -i --network none --platform "${platform}" \
+		--entrypoint bash "${image}" -s -- "${legacy}" <<'MIGRATE'
+set -euo pipefail
+cd /var/www/html
+docker-ensure-installed.sh true
+test ! -e wp-content/database/.ht.sqlite
+php -r '
+  $db = new PDO("sqlite:wp-content/database/" . $argv[1]);
+  $db->exec("CREATE TABLE original_site (id INTEGER PRIMARY KEY)");
+  $db->exec("INSERT INTO original_site VALUES (42)");
+' "$1"
+for pass in first restart; do
+  current="$(docker-entrypoint-sqlite.sh php -r '
+    define("WP_INSTALLING", true);
+    $_SERVER["HTTP_HOST"] = "test.invalid";
+    require "/var/www/html/wp-load.php";
+    $db = $wpdb->get_driver()->get_sqlite_pdo();
+    if ((int) $db->query("SELECT id FROM original_site")->fetchColumn() !== 42) {
+        throw new RuntimeException("Entrypoint lost the legacy database");
     }
+    echo DB_PATH;
+  ')"
+  test -f "${current}"
+  test -f wp-content/database/db-path.php
+  test ! -e wp-content/database/.ht.sqlite
+  test ! -e "wp-content/database/$1"
+  if [[ "${pass}" == first ]]; then
+    original="${current}"
+  else
+    test "${current}" = "${original}"
+  fi
+done
+echo "Entrypoint migration and restart passed for $1"
+MIGRATE
+done
+
+# wp-load.php redirects an uninstalled site and exits successfully. Install a
+# disposable site first, then require an explicit completion line from each
+# fresh PHP process. Send fixtures over stdin so remote engines work as well.
+# shellcheck disable=SC2016
+tar -C "${repo_root}/tests" -cf - image-smoke-install.php image-smoke-wordpress.php \
+	image-smoke-site-url.php image-smoke-user-password.php image-smoke-storage.php |
+	docker run --rm -i --network none --platform "${platform}" \
+		--env HTTP_HOST=test.invalid --env REQUEST_URI=/ --env SERVER_PROTOCOL=HTTP/1.1 \
+		"${image}" bash -euo pipefail -c '
+  tar -C /tmp -xf -
+  run_check() {
+    php "/tmp/image-smoke-$1.php" | tee /tmp/smoke-result
+    grep -Fxq "$2" /tmp/smoke-result || { echo "$1 did not finish" >&2; exit 1; }
   }
-  $driver->beginTransaction();
-  if (!$driver->inTransaction()) {
-    fwrite(STDERR, "SQLite driver did not enter a transaction.\n");
-    exit(1);
-  }
-  $driver->rollBack();
+  run_check install "WordPress installation passed"
+  run_check wordpress "WordPress runtime passed"
+  run_check site-url "site URL recovery image smoke passed"
+  run_check user-password "user password reset image smoke passed"
+  run_check storage "SQLite storage migration and restart tests passed"
 '
-
-docker run --rm --platform "${platform}" \
-	--volume "${repo_root}/tests/image-smoke-site-url.php:/tmp/image-smoke-site-url.php:ro" \
-	"${image}" php /tmp/image-smoke-site-url.php
-
-docker run --rm --platform "${platform}" \
-	--volume "${repo_root}/tests/image-smoke-user-password.php:/tmp/image-smoke-user-password.php:ro" \
-	"${image}" php /tmp/image-smoke-user-password.php
-
-# Verify both legacy default filenames survive migration and a storage restart.
-docker run --rm --platform "${platform}" \
-	--volume "${repo_root}/tests/image-smoke-storage.php:/tmp/image-smoke-storage.php:ro" \
-	--entrypoint php "${image}" /tmp/image-smoke-storage.php

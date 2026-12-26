@@ -74,7 +74,8 @@ docker run --rm -it -p 127.0.0.1:8080:80 \
 
 ### Multi-Arch Build
 
-This project supports `linux/amd64`, `linux/arm64`, `linux/arm/v7`, `linux/arm/v6`, and `linux/arm/v5`. SQLite Database Integration 3.1.3 uses the PHP parser on every platform; upstream removed the native Rust extension.
+This project supports `linux/amd64`, `linux/arm64`, `linux/arm/v7`, `linux/arm/v6`, and `linux/arm/v5`. All platforms use the PHP parser. SQLite Database Integration 3.2.1 runs on
+amd64 and arm64. Keep 32-bit ARM on 3.1.3 because newer drivers require 64-bit PHP.
 
 Buildx cannot load a multi-platform result into the classic local Docker image
 store. Export an OCI archive explicitly when checking the complete platform
@@ -96,17 +97,15 @@ Run the fast test set below before opening a pull request. Use Linux with
 Bash 4+ and GNU coreutils for the shell checks, matching CI. The default macOS
 Bash and BSD utilities are insufficient (`mapfile`, case conversion, and GNU
 `chmod` options are used); on macOS, run these checks in a Linux development
-environment. PHP checks require the PHP CLI with PDO SQLite.
+environment. PHP checks require the PHP CLI with PDO SQLite. For a quick
+documentation check alone, run `bash tests/test-documentation.sh`.
 
 ```bash
-bash tests/test-entrypoint-reconcile.sh
-bash tests/test-documentation.sh
-php tests/test-sqlite-local-core-update.php
-php tests/test-sqlite-select-id-key-fix.php
-php tests/test-tool-update-site-url.php
-php tests/test-tool-reset-user-password.php
+set -e
+for test_file in tests/test-*.sh; do bash "$test_file"; done
+for test_file in tests/test-*.php; do php "$test_file"; done
 go install github.com/soulteary/ci-recipes/cmd/ci-recipes@83ccd6f83d7e7ef40f5d6faf2e11960f1de74a78
-ci-recipes docker-sqlite-wordpress validate-release 2026.11.26-r1
+ci-recipes docker-sqlite-wordpress validate-release 2026.12.26-r2
 ```
 
 To reproduce the remaining lint and configuration checks:
@@ -141,17 +140,14 @@ must preserve these security properties:
 - starting once with the enable value absent or not exactly `true` clears the
   used state without enabling the endpoint.
 
-After building `soulteary/sqlite-wordpress:dev`, run the exact built-image
-recovery smoke test used by CI:
+After building `soulteary/sqlite-wordpress:dev`, run the full CI image test.
+It creates a disposable WordPress installation and checks the driver, image
+metadata, SQLite queries, storage migration, core update archive and both
+recovery tools. For arm64, replace `linux/amd64` with `linux/arm64` and the
+final `amd64` with `arm64`.
 
 ```bash
-docker run --rm \
-  --volume "${PWD}/tests/image-smoke-site-url.php:/tmp/image-smoke-site-url.php:ro" \
-  soulteary/sqlite-wordpress:dev php /tmp/image-smoke-site-url.php
-
-docker run --rm \
-  --volume "${PWD}/tests/image-smoke-user-password.php:/tmp/image-smoke-user-password.php:ro" \
-  soulteary/sqlite-wordpress:dev php /tmp/image-smoke-user-password.php
+bash tests/image-smoke.sh soulteary/sqlite-wordpress:dev linux/amd64 fallback amd64
 ```
 
 ### Verifying Key Functionality
