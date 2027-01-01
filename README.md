@@ -2,33 +2,113 @@
 
 ![](.github/about.jpg)
 
-WordPress with SQLite, ready to use out of the box.
+Run WordPress with SQLite in one container. The image builds on the
+[official WordPress image](https://hub.docker.com/_/wordpress) and keeps the
+site and its SQLite database in a single mounted directory by default.
 
-> **Published release:** [`2026.12.26-r2`](https://github.com/soulteary/docker-sqlite-wordpress/releases/tag/2026.12.26-r2)
+[Quick start](#quick-start) · [Local debugging](#local-debugging-with-xdebug) ·
+[Upgrades and backups](#volume-and-upgrade-notes) · [Changelog](CHANGELOG.md)
+
+> **Published release** [`2027.01.01-r1`](https://github.com/soulteary/docker-sqlite-wordpress/releases/tag/2027.01.01-r1)
 > is available from Docker Hub and GHCR with the same five-platform index.
-> Both registries passed [signature, SBOM and provenance verification](https://github.com/soulteary/docker-sqlite-wordpress/actions/runs/51842237880).
+> Both registries passed [signature, SBOM and provenance verification](https://github.com/soulteary/docker-sqlite-wordpress/actions/runs/53017867285).
 > Pin the index digest for reproducible deployments.
-> `sha256:783668c3c6586e00cd310599d912b6dfc8cfb0cec6b88d3ff13beaf48020d87e`
+> `sha256:ae48b4c1c37917b119c373d25852ee38d6645464d5cb57f3a75509e35b92701c`
 
-- Based on [official image](https://hub.docker.com/_/wordpress), Easier and more sustainable solution.
-- DockerHub Page: https://hub.docker.com/r/soulteary/sqlite-wordpress
-- GHCR Page: https://github.com/soulteary/docker-sqlite-wordpress/pkgs/container/sqlite-wordpress
-- Uses the upstream PHP MySQL parser on all supported architectures.
+Get the image from [Docker Hub](https://hub.docker.com/r/soulteary/sqlite-wordpress)
+or [GHCR](https://github.com/soulteary/docker-sqlite-wordpress/pkgs/container/sqlite-wordpress).
 
-<!-- release-availability: published -->
-> **Available now:** `soulteary/sqlite-wordpress:2026.12.26-r2` fixes the first
-> migration of `.ht.sqlite.php` databases. It bundles WordPress 7.1.5 and
-> PHP 8.5.13/Apache with SQLite Database Integration 3.2.1 on 64-bit PHP
-> and 3.1.3 on 32-bit ARM. Back up the full site and active SQLite directory,
-> including `db-path.php` and WAL/SHM files, before recreating the container.
-> See [the changelog](CHANGELOG.md) for upgrade and rollback details.
+<!-- release-availability: pending -->
+> **Next release** `soulteary/sqlite-wordpress:2027.01.01-r2` adds an optional
+> [Xdebug setup](#local-debugging-with-xdebug) to the repository. The published
+> images keep the same WordPress and SQLite versions and omit Xdebug.
+> Run `docker compose up -d --build` in a fresh checkout to test the candidate.
+> The examples below use the last verified release until both registries are ready.
 
 > **Upgrading a legacy site?** If you have `.ht.sqlite.php`, read the
 > [legacy database warning](#legacy-database-check) before starting this image.
 
+## Quick Start
+
+Start a new site with either Docker or Compose. If you already have a site,
+[back up the full site and its database](#safe-backup-and-restore) before
+changing images. [Migrating from MySQL](#deployment-suitability-and-migration-boundary)
+requires a separate data migration.
+
+Pull an exact release for reproducible deployments or use the rolling tag
+to try the latest verified build.
+
+```bash
+# Docker Hub: use latest
+docker pull soulteary/sqlite-wordpress
+# Docker Hub: use an immutable release
+docker pull soulteary/sqlite-wordpress:2027.01.01-r1
+# GHCR: use latest
+docker pull ghcr.io/soulteary/sqlite-wordpress:latest
+# GHCR: use an immutable release
+docker pull ghcr.io/soulteary/sqlite-wordpress:2027.01.01-r1
+```
+
+Run the published image on the loopback interface at port `8080`.
+
+```bash
+docker run --rm -it -p 127.0.0.1:8080:80 \
+  -v "$(pwd)/wordpress:/var/www/html" \
+  soulteary/sqlite-wordpress:2027.01.01-r1
+```
+
+For Docker Compose, use the following service definition.
+
+```yaml
+services:
+
+  wordpress:
+    image: soulteary/sqlite-wordpress:2027.01.01-r1
+    restart: always
+    ports:
+      # Safe local default. Change this only when intentionally publishing the
+      # site through a firewall or TLS reverse proxy.
+      - 127.0.0.1:8080:80
+    volumes:
+      - ./wordpress:/var/www/html
+```
+
+Save this example as `docker-compose.yml` in an empty directory and run
+`docker compose up -d`. Open [http://127.0.0.1:8080](http://127.0.0.1:8080)
+to finish installation. Keep the `./wordpress` directory when recreating
+the container. It holds your site files, configuration, uploads and database.
+
+![](.github/ready-to-use.jpg)
+
+## Local debugging with Xdebug
+
+For local PHP breakpoints, build the optional development image from a
+fresh checkout. The overlay needs `dev/xdebug/` and both Compose files.
+Use a disposable site, since the overlay shares the checkout's entire
+`./wordpress` directory. Stop any other container using port 8080 first.
+
+```bash
+git clone https://github.com/soulteary/docker-sqlite-wordpress.git
+cd docker-sqlite-wordpress
+SQLITE_WORDPRESS_BASE_IMAGE=soulteary/sqlite-wordpress:2027.01.01-r1 \
+  docker compose -f docker-compose.yml -f docker-compose.xdebug.yml up -d --build
+```
+
+This builds `sqlite-wordpress-local:xdebug` with Xdebug 3.5.3. CI tests the
+overlay on Linux amd64 and arm64. The five-platform release image omits Xdebug.
+
+1. Finish the WordPress setup at [http://127.0.0.1:8080](http://127.0.0.1:8080).
+2. Listen on port 9003 in your IDE. Map `/var/www/html` to the local
+   `wordpress` directory and set a breakpoint in `wordpress/index.php`.
+3. Add [`?XDEBUG_TRIGGER=1`](http://127.0.0.1:8080/?XDEBUG_TRIGGER=1) to the URL.
+   Ordinary requests skip the debugger unless a debug cookie is set.
+
+See the [developer guide](CONTRIBUTING.md#optional-local-debugging-with-xdebug)
+for the VS Code example, local builds and switching back to the default image.
+
 ## MySQL Parser
 
-The image bundles WordPress `7.1.5` on PHP 8.5/Apache and uses the PHP parser
+The image bundles WordPress `7.2.0` on PHP 8.5/Apache and uses the PHP parser
 on all five platforms. The native Rust extension was removed upstream in 3.1.2.
 
 | Linux platform | SQLite Database Integration |
@@ -77,53 +157,6 @@ docker exec -it <container> ls -l /var/www/html/wp-content/mu-plugins/
 - [WordPress SQLite Docker image packaging details, two years later](https://soulteary.com/2026/08/08/wordpress-sqlite-docker-image-packaging-details-two-years-later.html)
 - [WordPress SQLite Docker image packaging details](https://soulteary.com/2024/04/21/wordpress-sqlite-docker-image-packaging-details.html)
 - [WordPress farewell to MySQL: Docker SQLite WordPress](https://soulteary.com/2024/04/17/say-goodbye-to-mysql-docker-sqlite-wordpress.html)
-
-## Quick Start
-
-Pull the rolling tag for convenience or the immutable CalVer release for
-reproducible deployments:
-
-```bash
-# Docker Hub: use latest
-docker pull soulteary/sqlite-wordpress
-# Docker Hub: use an immutable release
-docker pull soulteary/sqlite-wordpress:2026.12.26-r2
-# GHCR: use latest
-docker pull ghcr.io/soulteary/sqlite-wordpress:latest
-# GHCR: use an immutable release
-docker pull ghcr.io/soulteary/sqlite-wordpress:2026.12.26-r2
-```
-
-Launch the published image on port `8080`:
-
-```bash
-docker run --rm -it -p 127.0.0.1:8080:80 \
-  -v "$(pwd)/wordpress:/var/www/html" \
-  soulteary/sqlite-wordpress:2026.12.26-r2
-```
-
-You can also use Docker Compose to start WordPress:
-
-```yaml
-services:
-
-  wordpress:
-    image: soulteary/sqlite-wordpress:2026.12.26-r2
-    restart: always
-    ports:
-      # Safe local default. Change this only when intentionally publishing the
-      # site through a firewall or TLS reverse proxy.
-      - 127.0.0.1:8080:80
-    volumes:
-      - ./wordpress:/var/www/html
-```
-
-Save the file as `docker-compose.yml` and execute `docker compose up -d`,
-then use a browser to access `localhost:8080`.
-
-![](.github/ready-to-use.jpg)
-
-Use the quick 1-minute initial installation, enjoy.
 
 ## PHP Upload Limits
 
@@ -386,7 +419,7 @@ chmod 600 secrets/site-url-update-token
 services:
 
   wordpress:
-    image: soulteary/sqlite-wordpress:2026.12.26-r2
+    image: soulteary/sqlite-wordpress:2027.01.01-r1
     ports:
       - 127.0.0.1:8080:80
     environment:
@@ -416,7 +449,7 @@ export WORDPRESS_SITE_URL_UPDATE_PASSWORD="$(openssl rand -base64 24)"
 services:
 
   wordpress:
-    image: soulteary/sqlite-wordpress:2026.12.26-r2
+    image: soulteary/sqlite-wordpress:2027.01.01-r1
     ports:
       - 127.0.0.1:8080:80
     environment:
@@ -444,7 +477,7 @@ docker run --rm -it \
   --volume "$(pwd)/secrets/site-url-update-token:/run/secrets/site-url-update-token:ro" \
   --env WORDPRESS_SITE_URL_UPDATE_TOOL_ENABLED=true \
   --env WORDPRESS_SITE_URL_UPDATE_TOKEN_FILE=/run/secrets/site-url-update-token \
-  soulteary/sqlite-wordpress:2026.12.26-r2
+  soulteary/sqlite-wordpress:2027.01.01-r1
 ```
 
 For PASSWORD, export a fresh value and pass only the variable name so the shell
@@ -458,7 +491,7 @@ docker run --rm -it \
   --volume "$(pwd)/wordpress:/var/www/html" \
   --env WORDPRESS_SITE_URL_UPDATE_TOOL_ENABLED=true \
   --env WORDPRESS_SITE_URL_UPDATE_PASSWORD \
-  soulteary/sqlite-wordpress:2026.12.26-r2
+  soulteary/sqlite-wordpress:2027.01.01-r1
 ```
 
 After the update, stop this temporary container and start the normal deployment
@@ -639,8 +672,8 @@ local archive. The standard `Core_Upgrader` still performs the update and its
 normal checks; `wp-content` is never included in the archive.
 
 Stable versions that differ only by trailing
-zero components are treated as equivalent. For the 7.1.5 image, an offer for `7.1.5` resolves to
-`/usr/src/wordpress-upgrades/wordpress-7.1.5-no-content.zip`. Pre-release and
+zero components are treated as equivalent. For the 7.2.0 image, an offer for `7.2.0` resolves to
+`/usr/src/wordpress-upgrades/wordpress-7.2.0-no-content.zip`. Pre-release and
 non-numeric version offers are never redirected to a local package.
 
 After changing the image, back up the full site and database, recreate the
@@ -687,7 +720,7 @@ docker run --rm --user 0:0 \
   --mount type=bind,source="$(pwd)/wordpress",target=/source,readonly \
   --mount type=bind,source="$(pwd)/backups",target=/backup \
   --env "BACKUP_NAME=${backup_name}" \
-  soulteary/sqlite-wordpress:2026.12.26-r2 \
+  soulteary/sqlite-wordpress:2027.01.01-r1 \
   -Eeuo pipefail -c '
     [[ -n "${BACKUP_NAME}" && "${BACKUP_NAME}" != */* ]]
     archive="/backup/${BACKUP_NAME}"
@@ -722,7 +755,7 @@ docker run --rm --user 0:0 \
   --mount "type=volume,source=${wordpress_volume},target=/source,readonly" \
   --mount type=bind,source="$(pwd)/backups",target=/backup \
   --env "BACKUP_NAME=${backup_name}" \
-  soulteary/sqlite-wordpress:2026.12.26-r2 \
+  soulteary/sqlite-wordpress:2027.01.01-r1 \
   -Eeuo pipefail -c '
     [[ -n "${BACKUP_NAME}" && "${BACKUP_NAME}" != */* ]]
     archive="/backup/${BACKUP_NAME}"
@@ -755,7 +788,7 @@ docker run --rm --user 0:0 \
   --mount type=bind,source="$(pwd)/wordpress",target=/source \
   --mount type=bind,source="$(pwd)/backups",target=/backup,readonly \
   --env "BACKUP_NAME=${backup_name}" \
-  soulteary/sqlite-wordpress:2026.12.26-r2 \
+  soulteary/sqlite-wordpress:2027.01.01-r1 \
   -Eeuo pipefail -c '
     [[ -n "${BACKUP_NAME}" && "${BACKUP_NAME}" != */* ]]
     archive="/backup/${BACKUP_NAME}"
@@ -793,7 +826,7 @@ docker run --rm --user 0:0 \
   --mount "type=volume,source=${wordpress_volume},target=/source" \
   --mount type=bind,source="$(pwd)/backups",target=/backup,readonly \
   --env "BACKUP_NAME=${backup_name}" \
-  soulteary/sqlite-wordpress:2026.12.26-r2 \
+  soulteary/sqlite-wordpress:2027.01.01-r1 \
   -Eeuo pipefail -c '
     [[ -n "${BACKUP_NAME}" && "${BACKUP_NAME}" != */* ]]
     archive="/backup/${BACKUP_NAME}"
